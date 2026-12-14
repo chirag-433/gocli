@@ -82,6 +82,41 @@ STATUS      NAME             LATENCY    SSL EXPIRY    URL
 Summary: 3/3 online
 ```
 
+#### JSON output for scripts and CI
+
+Use `--json` with `check` for one result object or `list` for an array in
+saved order. An empty list produces `[]`. Progress messages and terminal
+colors are omitted, so you can save the output directly.
+
+```bash
+gocli check --json http://localhost:8080/health
+gocli list --json --strict > health.json
+```
+
+Here is a sample result for a successful check with an empty response body.
+
+```json
+{
+  "name": "target",
+  "url": "http://localhost:8080/health",
+  "healthy": true,
+  "latency_ms": 1.5,
+  "status_code": 204,
+  "status_text": "204 No Content",
+  "size_bytes": 0
+}
+```
+
+Each result includes `name`, `url`, `healthy`, and `latency_ms`. A 2xx
+response is healthy. HTTP responses include the status and size, with
+`ssl_expiry_days` and `server_name` when available. Network failures include
+an `error` message and omit the response fields.
+
+With `--strict`, the CLI writes the complete report and exits with code 1
+if any endpoint is unhealthy. Without it, unhealthy endpoints still appear
+in the report and the command exits with code 0. Invalid arguments exit
+with code 2 and print usage to stderr.
+
 ---
 
 ### 3. Add an Endpoint to Monitor
@@ -128,6 +163,8 @@ gocli --version
 gocli/
 ├── main.go          # CLI entrypoint, argument parsing, commands (check, list, add, remove, watch)
 ├── checker.go       # HTTP client probe logic, SSL certificate inspector, and metrics
+├── json.go          # JSON output for check and list
+├── json_test.go     # JSON fields, command output, and exit codes
 ├── storage.go       # JSON persistence for saved endpoints in ~/.gocli/sites.json
 ├── checker_test.go  # Unit tests using standard net/http/httptest
 ├── go.mod           # Go module definition

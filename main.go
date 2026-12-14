@@ -20,75 +20,97 @@ func printBanner() {
 func printUsage() {
 	printBanner()
 	fmt.Printf("%sUSAGE:%s\n", colorBold, colorReset)
-	fmt.Println("  gocli check [--strict] <url>  Quickly check status, latency & SSL of a single URL")
-	fmt.Println("  gocli list [--strict]         Check and display status for all saved endpoints")
-	fmt.Println("  gocli add <name> <url>        Save a new endpoint to monitor")
-	fmt.Println("  gocli remove <name>           Remove an endpoint from the saved list")
-	fmt.Println("  gocli watch [interval]        Continuously monitor saved endpoints (e.g. 5s, 10s)")
-	fmt.Println("  gocli help                    Show this help message")
+	fmt.Println("  gocli check [--strict] [--json] <url>  Check status, latency & SSL of a single URL")
+	fmt.Println("  gocli list [--strict] [--json]         Check all saved endpoints")
+	fmt.Println("  gocli add <name> <url>                 Save a new endpoint to monitor")
+	fmt.Println("  gocli remove <name>                    Remove an endpoint from the saved list")
+	fmt.Println("  gocli watch [interval]                 Continuously monitor saved endpoints (e.g. 5s, 10s)")
+	fmt.Println("  gocli help                             Show this help message")
 	fmt.Println()
 	fmt.Printf("%sEXAMPLES:%s\n", colorBold, colorReset)
 	fmt.Println("  gocli check https://google.com")
 	fmt.Println("  gocli check localhost:8080/health")
 	fmt.Println("  gocli add my-api https://api.github.com")
 	fmt.Println("  gocli list")
+	fmt.Println("  gocli list --json --strict")
 	fmt.Println("  gocli watch 5s")
 }
 
-func parseStrictArgs(args []string, command string, positionalCount int) ([]string, bool, bool) {
-	strict := false
-	positionals := make([]string, 0, positionalCount)
+type checkOptions struct {
+	strict      bool
+	json        bool
+	positionals []string
+}
+
+func parseCheckArgs(args []string, command string) (checkOptions, bool) {
+	var opts checkOptions
 	for _, arg := range args {
-		if arg == "--strict" {
-			strict = true
-			continue
+		switch arg {
+		case "--strict":
+			opts.strict = true
+		case "--json":
+			opts.json = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(os.Stderr, "Unknown option for %s: %s\n", command, arg)
+				return opts, false
+			}
+			opts.positionals = append(opts.positionals, arg)
 		}
-		if strings.HasPrefix(arg, "-") {
-			fmt.Fprintf(os.Stderr, "Unknown option for %s: %s\n", command, arg)
-			return nil, false, false
-		}
-		positionals = append(positionals, arg)
 	}
-	return positionals, strict, true
+	return opts, true
 }
 
 func handleCheck(args []string) int {
-	positionals, strict, valid := parseStrictArgs(args, "check", 1)
-	if !valid || len(positionals) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: gocli check [--strict] <url>")
+	opts, valid := parseCheckArgs(args, "check")
+	if !valid || len(opts.positionals) != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: gocli check [--strict] [--json] <url>")
 		return 2
 	}
 
-	url := positionals[0]
-	fmt.Printf("Pinging %s%s%s...\n\n", colorCyan, url, colorReset)
+	url := opts.positionals[0]
+	if !opts.json {
+		fmt.Printf("Pinging %s%s%s...\n\n", colorCyan, url, colorReset)
+	}
 	result := CheckSite("target", url, 8*time.Second)
-	PrintCheckResult(result)
+	if opts.json {
+		if !printJSON(result) {
+			return 1
+		}
+	} else {
+		PrintCheckResult(result)
+	}
 
-	if strict {
+	if opts.strict {
 		return strictExitCode([]CheckResult{result})
 	}
 	return 0
 }
 
 func handleList(args []string) int {
-	positionals, strict, valid := parseStrictArgs(args, "list", 0)
-	if !valid || len(positionals) != 0 {
-		fmt.Fprintln(os.Stderr, "Usage: gocli list [--strict]")
+	opts, valid := parseCheckArgs(args, "list")
+	if !valid || len(opts.positionals) != 0 {
+		fmt.Fprintln(os.Stderr, "Usage: gocli list [--strict] [--json]")
 		return 2
 	}
 
 	sites, err := LoadSites()
 	if err != nil {
-		fmt.Printf("%sFailed to load sites: %v%s\n", colorRed, err, colorReset)
+		if opts.json {
+			fmt.Fprintf(os.Stderr, "Failed to load sites: %v\n", err)
+		} else {
+			fmt.Printf("%sFailed to load sites: %v%s\n", colorRed, err, colorReset)
+		}
 		return 1
 	}
 
-	if len(sites) == 0 {
-		fmt.Printf("%sNo saved endpoints found.%s Use 'gocli add <name> <url>' to add one.\n", colorYellow, colorReset)
-		return 0
+	if !opts.json {
+		if len(sites) == 0 {
+			fmt.Printf("%sNo saved endpoints found.%s Use 'gocli add <name> <url>' to add one.\n", colorYellow, colorReset)
+			return 0
+		}
+		fmt.Printf("Checking %d endpoint(s)...\n\n", len(sites))
 	}
-
-	fmt.Printf("Checking %d endpoint(s)...\n\n", len(sites))
 
 	results := make([]CheckResult, len(sites))
 	var wg sync.WaitGroup
@@ -101,8 +123,14 @@ func handleList(args []string) int {
 	}
 	wg.Wait()
 
-	printResultsTable(results)
-	if strict {
+	if opts.json {
+		if !printJSON(results) {
+			return 1
+		}
+	} else {
+		printResultsTable(results)
+	}
+	if opts.strict {
 		return strictExitCode(results)
 	}
 	return 0
